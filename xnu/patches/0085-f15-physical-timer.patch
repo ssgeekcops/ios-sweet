@@ -1,0 +1,163 @@
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+--- a/osfmk/arm64/machine_routines.c	2026-12-18 17:54:11
++++ b/osfmk/arm64/machine_routines.c	2026-12-18 17:54:18
+@@ -2051,7 +2051,11 @@
+ 	if (cdp->cpu_set_decrementer_func) {
+ 		cdp->cpu_set_decrementer_func(dec_value);
+ 	} else {
++#if defined(SWEET)
++		__builtin_arm_wsr64("CNTP_TVAL_EL0", (uint64_t)dec_value);
++#else
+ 		__builtin_arm_wsr64("CNTV_TVAL_EL0", (uint64_t)dec_value);
++#endif
+ 	}
+ }
+ 
+@@ -2061,7 +2065,23 @@
+  *
+  * @return the current value of the hardware timebase
+  */
++#if defined(SWEET)
++/*
++ * F15 (MT6771): the kernel runs on the NS physical timer (PPI 30), like the
++ * phone's own Linux; CNTVOFF_EL2 = 0, so CNTPCT == CNTVCT. Cortex-A73 erratum
++ * 858921: a counter read can be wrong when bit 32 flips -> read twice and
++ * take the first value if bit 32 changed between the reads (Linux's fix).
++ */
+ static inline uint64_t
++f15_counter(void)
++{
++	uint64_t a = __builtin_arm_rsr64("CNTPCT_EL0");
++	uint64_t b = __builtin_arm_rsr64("CNTPCT_EL0");
++	return (((a ^ b) >> 32) & 1) ? a : b;
++}
++#endif
++
++static inline uint64_t
+ nonspeculative_timebase(void)
+ {
+ #if defined(HAS_ACNTVCT)
+@@ -2073,8 +2093,12 @@
+ 	// "Reads of CNT[PV]CT[_EL0] can occur speculatively and out of order relative
+ 	// to other instructions executed on the same processor."
+ 	__builtin_arm_isb(ISB_SY);
++#if defined(SWEET)
++	return f15_counter();
++#else
+ 	return __builtin_arm_rsr64("CNTVCT_EL0");
+ #endif
++#endif
+ }
+ 
+ 
+@@ -2145,7 +2169,11 @@
+ 	do {
+ 		timebase = getCpuDatap()->cpu_base_timebase;
+ 		os_compiler_barrier();
++#if defined(SWEET)
++		clock = f15_counter();
++#else
+ 		clock = __builtin_arm_rsr64("CNTVCT_EL0");
++#endif
+ 
+ 		os_compiler_barrier();
+ 	} while (getCpuDatap()->cpu_base_timebase != timebase);
+@@ -2172,7 +2200,11 @@
+ 	} else {
+ 		uint64_t wide_val;
+ 
++#if defined(SWEET)
++		wide_val = __builtin_arm_rsr64("CNTP_TVAL_EL0");
++#else
+ 		wide_val = __builtin_arm_rsr64("CNTV_TVAL_EL0");
++#endif
+ 		dec = (uint32_t)wide_val;
+ 		assert(wide_val == (uint64_t)dec);
+ 	}
+@@ -2195,7 +2227,11 @@
+ boolean_t
+ ml_get_timer_pending(void)
+ {
++#if defined(SWEET)
++	uint64_t cntv_ctl = __builtin_arm_rsr64("CNTP_CTL_EL0");
++#else
+ 	uint64_t cntv_ctl = __builtin_arm_rsr64("CNTV_CTL_EL0");
++#endif
+ 	return ((cntv_ctl & CNTV_CTL_EL0_ISTATUS) != 0) ? TRUE : FALSE;
+ }
+ 
+@@ -2272,9 +2308,15 @@
+ {
+ 	uint64_t cntvctl = CNTV_CTL_EL0_ENABLE; /* One wants to use 32 bits, but "mrs" prefers it this way */
+ 
++#if defined(SWEET)
++	/* F15: physical timer drives the decrementer; virtual one masked */
++	__builtin_arm_wsr64("CNTP_CTL_EL0", cntvctl);
++	__builtin_arm_wsr64("CNTV_CTL_EL0", CNTV_CTL_EL0_IMASKED);
++#else
+ 	__builtin_arm_wsr64("CNTV_CTL_EL0", cntvctl);
+ 	/* disable the physical timer as a precaution, as its registers reset to architecturally unknown values */
+ 	__builtin_arm_wsr64("CNTP_CTL_EL0", CNTP_CTL_EL0_IMASKED);
++#endif
+ }
+ 
+ void
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1857,6 +1857,7 @@
+ 
+ 
+ #if defined(SWEET)
++	extern void f15_irq_count(int timer);
+ 	/*
+ 	 * sweet: TrustZone owns GIC Group 0, so the timer and IPIs that other
+ 	 * ARM64 targets take as FIQs arrive here as Group 1 IRQs.
+@@ -1864,6 +1865,7 @@
+ 	uint64_t iar = __builtin_arm_rsr64("ICC_IAR1_EL1");
+ 	uint32_t intid = (uint32_t)(iar & 0xFFFFFF);
+ 
++	f15_irq_count(intid == sweet_vtimer_intid);
+ 	if (intid >= 1020 && intid <= 1023) {
+ 		return; /* spurious */
+ 	}
+diff --git a/osfmk/arm64/sweet_early.c b/osfmk/arm64/sweet_early.c
+--- a/osfmk/arm64/sweet_early.c	2026-12-18 17:54:11
++++ b/osfmk/arm64/sweet_early.c	2026-12-18 17:54:18
+@@ -81,11 +81,24 @@
+ 	volatile uint32_t *hdr = (volatile uint32_t *)r;
+ 	if (hdr[0] != F15_URING_MAGIC) {
+ 		hdr[1] = 0;
++		hdr[2] = 0;
++		hdr[3] = 0;
+ 		hdr[0] = F15_URING_MAGIC;
+ 	}
+ 	uint32_t n = hdr[1];
+ 	r[16 + (n % F15_RING_DATA)] = (uint8_t)c;
+ 	hdr[1] = n + 1;
++}
++
++/* uring header words 2/3: IRQs taken / timer IRQs taken (read by the shim keeper) */
++void
++f15_irq_count(int timer)
++{
++	volatile uint32_t *hdr = (volatile uint32_t *)((volatile uint8_t *)early_fb + F15_URING_OFF);
++	hdr[2] = hdr[2] + 1;
++	if (timer) {
++		hdr[3] = hdr[3] + 1;
++	}
+ }
+ 
+ void
+diff --git a/pexpert/pexpert/arm64/SWEET.h b/pexpert/pexpert/arm64/SWEET.h
+--- a/pexpert/pexpert/arm64/SWEET.h	2026-12-18 17:54:11
++++ b/pexpert/pexpert/arm64/SWEET.h	2026-12-18 17:54:18
+@@ -47,7 +47,7 @@
+  * virt, hyp) instead of the usual 13/14/11/10: the virtual timer XNU uses
+  * (CNTV) is INTID 16 + 3 = 19.
+  */
+-#define SWEET_VTIMER_INTID        27	/* F15: standard GIC PPI 11 (also read from the ADT) */
++#define SWEET_VTIMER_INTID        30	/* F15: NS physical timer, GIC PPI 14 (also read from the ADT) */
+ #define SWEET_IPI_SGI             1       // SGI used for cross-CPU signals
+ 
+ #define GIC_SPURIOUS_IRQ          1023    // IRQ no. for GIC spurious interrupt

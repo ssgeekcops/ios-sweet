@@ -1,0 +1,12 @@
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+--- a/iokit/KernelConfigTables.cpp	2026-12-18 18:13:47
++++ b/iokit/KernelConfigTables.cpp	2026-12-18 18:13:47
+@@ -44,7 +44,7 @@
+     "   {"
+     "     'IOClass'         = SweetCPU;"
+     "     'IOProviderClass' = IOPlatformDevice;"
+-    "     'IONameMatch'     = 'qcom,kryo470';"
++    "     'IONameMatch'     = ('qcom,kryo470', 'arm,cortex-a73');"
+     "     'IOProbeScore'    = 10000:32;"
+     "   },"
+     "   {"

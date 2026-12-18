@@ -48,7 +48,7 @@ F15_FB_W, F15_FB_H, F15_FB_STRIDE = 1080, 2400, 1080 * 4
 F15_GICD, F15_GICD_SIZE = 0x0c000000, 0x40000
 F15_GICR, F15_GICR_SIZE = 0x0c100000, 0x200000
 F15_TIMEBASE = 13000000                           # CNTFRQ 0xc65d40
-F15_VTIMER_INTID = 27                             # timer PPI 11
+F15_VTIMER_INTID = 30  # NS physical timer PPI 14 (the phone's Linux uses it; see patch 0085)
 # Only the Cortex-A73 cluster supports the 16 KiB granule (M0: A53 TGran16=0) -> XNU sees 4 CPUs.
 F15_CPUS = [0x100, 0x101, 0x102, 0x103]
 

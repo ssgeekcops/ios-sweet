@@ -1,0 +1,83 @@
+diff --git a/osfmk/arm64/pcb.c b/osfmk/arm64/pcb.c
+--- a/osfmk/arm64/pcb.c
++++ b/osfmk/arm64/pcb.c
+@@ -1146,3 +1146,65 @@
+ 	return FALSE;
+ }
+ #endif /* __has_feature(ptrauth_calls) */
++
++#if defined(ARM64_BOARD_CONFIG_SWEET)
++/*
++ * F15 bring-up (patch 0086): one-shot dump of every kernel thread into the
++ * unbuffered log ring, called from the timer interrupt ~25 s after boot.
++ * Unlocked walk of the global thread list - debug only. For each blocked
++ * thread: tid, state, wait_event, continuation, then the frame-pointer chain
++ * from its saved kernel context (bounded by its kernel stack).
++ */
++#include <stdarg.h>
++extern int vsnprintf(char *, size_t, const char *, va_list);	/* bsd/kern/subr_prf.c */
++extern void f15_uring_write(const char *s, int size);
++extern queue_head_t threads;
++extern vm_offset_t kernel_stack_size;
++
++static void
++f15_out(const char *fmt, ...)
++{
++	char b[200];
++	va_list ap;
++	va_start(ap, fmt);
++	int n = vsnprintf(b, sizeof(b), fmt, ap);
++	va_end(ap);
++	if (n > (int)sizeof(b) - 1) {
++		n = sizeof(b) - 1;
++	}
++	if (n > 0) {
++		f15_uring_write(b, n);
++	}
++}
++
++void
++f15_dump_threads(void)
++{
++	thread_t t;
++	int count = 0;
++	f15_out("\n==== F15 THREAD DUMP (cur %p) ====\n", current_thread());
++	queue_iterate(&threads, t, thread_t, threads) {
++		if (++count > 200) {
++			break;
++		}
++		f15_out("T %llx st %x pri %d ev %llx cont %p",
++		    t->thread_id, t->state, t->sched_pri, (unsigned long long)t->wait_event, t->continuation);
++		vm_offset_t top = t->machine.kstackptr;
++		if (top == 0 || t == current_thread()) {
++			f15_out(" (no saved ctx)\n");
++			continue;
++		}
++		vm_offset_t lo = top + sizeof(struct thread_kernel_state) - kernel_stack_size;
++		arm_kernel_saved_state_t *ss = &((thread_kernel_state_t)top)->machine.ss;
++		f15_out(" lr %llx", ss->lr);
++		uint64_t fp = ss->fp;
++		for (int i = 0; i < 10 && fp >= lo && fp + 16 <= top && (fp & 7) == 0; i++) {
++			uint64_t *f = (uint64_t *)fp;
++			f15_out(" %llx", f[1]);
++			fp = f[0];
++		}
++		f15_out("\n");
++	}
++	f15_out("==== %d threads ====\n", count);
++}
++#endif /* ARM64_BOARD_CONFIG_SWEET */
+diff --git a/osfmk/arm64/sweet_early.c b/osfmk/arm64/sweet_early.c
+--- a/osfmk/arm64/sweet_early.c	2026-12-18 18:07:44
++++ b/osfmk/arm64/sweet_early.c	2026-12-18 18:07:44
+@@ -98,6 +98,10 @@
+ 	hdr[2] = hdr[2] + 1;
+ 	if (timer) {
+ 		hdr[3] = hdr[3] + 1;
++		if (hdr[3] == 1600 || hdr[3] == 8000) {	/* ~25 s and ~125 s after the timer starts */
++			extern void f15_dump_threads(void);
++			f15_dump_threads();
++		}
+ 	}
+ }
+ 
