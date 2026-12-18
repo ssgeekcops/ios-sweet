@@ -55,6 +55,15 @@ jobs:
           # libfirehose_kernel is built arm64e-only; the SWEET kernel is plain arm64
           sed -i '' 's/ARCHS="x86_64 arm64e" VALID_ARCHS="x86_64 arm64e"/ARCHS="x86_64 arm64e arm64" VALID_ARCHS="x86_64 arm64e arm64"/' dxb/build.sh
           grep -c 'VALID_ARCHS="x86_64 arm64e arm64"' dxb/build.sh
+          # F15: the arm64 libfirehose_kernel slice is linked into the kernel -> Cortex-A73 (ARMv8.0, no LSE)
+          python3 - <<'PY'
+          p = 'dxb/build.sh'; s = open(p).read()
+          anchor = '"${SRCROOT}/xcodeconfig/libfirehose_kernel.xcconfig"\n'
+          i = s.index(anchor, s.index('$(SDKROOT)/usr/local/include|$(FAKEROOT_DIR)')) + len(anchor)
+          s = s[:i] + '''        grep -q cortex-a73 "${SRCROOT}/xcodeconfig/libfirehose_kernel.xcconfig" || printf '\\nOTHER_CFLAGS[arch=arm64] = -mkernel -nostdinc -Wno-packed -mcpu=cortex-a73\\n' >> "${SRCROOT}/xcodeconfig/libfirehose_kernel.xcconfig"\n''' + s[i:]
+          open(p, 'w').write(s)
+          PY
+          grep -n cortex-a73 dxb/build.sh
           ls dxb/patches
 
       - name: Deps

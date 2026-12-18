@@ -1,0 +1,93 @@
+diff --git a/osfmk/arm64/sweet_early.c b/osfmk/arm64/sweet_early.c
+--- a/osfmk/arm64/sweet_early.c	2026-12-18 17:33:39
++++ b/osfmk/arm64/sweet_early.c	2026-12-18 17:33:55
+@@ -66,6 +66,36 @@
+ 	hdr[1] = n + 1;
+ }
+ 
++/*
++ * Second ring 'F15U' at canvas+17 MiB: filled where text ENTERS the console
++ * (console_write, kprintf) - before XNU's console buffer, so it shows exactly
++ * how far the kernel got even if the buffered screen output lags behind.
++ */
++#define F15_URING_OFF	0x1100000u
++#define F15_URING_MAGIC	0x55353146u	/* "F15U" */
++
++void
++f15_uring_putc(char c)
++{
++	volatile uint8_t *r = (volatile uint8_t *)early_fb + F15_URING_OFF;
++	volatile uint32_t *hdr = (volatile uint32_t *)r;
++	if (hdr[0] != F15_URING_MAGIC) {
++		hdr[1] = 0;
++		hdr[0] = F15_URING_MAGIC;
++	}
++	uint32_t n = hdr[1];
++	r[16 + (n % F15_RING_DATA)] = (uint8_t)c;
++	hdr[1] = n + 1;
++}
++
++void
++f15_uring_write(const char *s, int size)
++{
++	while (size-- > 0) {
++		f15_uring_putc(*s++);
++	}
++}
++
+ void
+ sweet_early_putc(char c)
+ {
+diff --git a/osfmk/arm64/sweet_early.h b/osfmk/arm64/sweet_early.h
+--- a/osfmk/arm64/sweet_early.h	2026-12-18 17:33:39
++++ b/osfmk/arm64/sweet_early.h	2026-12-18 17:33:55
+@@ -10,6 +10,8 @@
+ void sweet_early_mark(unsigned int stage, const char *label);
+ void sweet_early_putc(char c);
+ void f15_ring_putc(char c);
++void f15_uring_putc(char c);
++void f15_uring_write(const char *s, int size);
+ void sweet_early_panic(const char *fmt, va_list *args);
+ void sweet_early_relocate(uint64_t base);
+ void sweet_early_disable(void);
+diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
+--- a/osfmk/console/serial_console.c
++++ b/osfmk/console/serial_console.c
+@@ -526,10 +526,17 @@
+  * @param str The string of characters to print.
+  * @param size The number of characters in `str` to print.
+  */
++#if defined(ARM64_BOARD_CONFIG_SWEET)
++extern void f15_uring_write(const char *s, int size);	/* osfmk/arm64/sweet_early.c */
++#endif
++
+ void
+ console_write(char *str, int size)
+ {
+ 	assert(str != NULL);
++#if defined(ARM64_BOARD_CONFIG_SWEET)
++	f15_uring_write(str, size);	/* F15: unbuffered copy (0084) */
++#endif
+ 
+ 	char *write_ptr = NULL;
+ 	int chunk_size = CPU_CONS_BUF_SIZE;
+diff --git a/pexpert/arm/pe_kprintf.c b/pexpert/arm/pe_kprintf.c
+--- a/pexpert/arm/pe_kprintf.c	2026-12-18 17:33:39
++++ b/pexpert/arm/pe_kprintf.c	2026-12-18 17:33:55
+@@ -153,9 +153,16 @@
+ #pragma clang diagnostic pop
+ }
+ 
++#if defined(ARM64_BOARD_CONFIG_SWEET)
++extern void f15_uring_putc(char c);	/* osfmk/arm64/sweet_early.c */
++#endif
++
+ static void
+ serial_putc_crlf(char c)
+ {
++#if defined(ARM64_BOARD_CONFIG_SWEET)
++	f15_uring_putc(c);	/* F15: unbuffered copy (0084) */
++#endif
+ 	if (c == '\n') {
+ 		uart_putc('\r');
+ 	}
