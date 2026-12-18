@@ -1,0 +1,52 @@
+diff --git a/osfmk/arm64/sweet_early.c b/osfmk/arm64/sweet_early.c
+--- a/osfmk/arm64/sweet_early.c	2026-12-18 15:59:40
++++ b/osfmk/arm64/sweet_early.c	2026-12-18 15:59:34
+@@ -39,9 +39,37 @@
+ 	}
+ }
+ 
++/*
++ * F15 (MT6771) text log ring: the panel is off under kexec and Linux has no
++ * /dev/mem, so every console byte is also appended to a plain-text ring 16 MiB
++ * into the canvas block (phys 0x13d000000, same 32 MiB mapping as the canvas).
++ * The A53 that ran the shim stays parked, copies the ring tail into the
++ * ramoops PMSG zone and keeps the watchdog fed for a limited time; after the
++ * watchdog reset Linux shows it as /sys/fs/pstore/pmsg-ramoops-0.
++ *   +0 u32 magic 'F15R'   +4 u32 total bytes written   +16 data[F15_RING_DATA]
++ */
++#define F15_RING_OFF	0x1000000u
++#define F15_RING_DATA	(0x100000u - 16u)
++#define F15_RING_MAGIC	0x52353146u	/* "F15R" */
++
+ void
++f15_ring_putc(char c)
++{
++	volatile uint8_t *r = (volatile uint8_t *)early_fb + F15_RING_OFF;
++	volatile uint32_t *hdr = (volatile uint32_t *)r;
++	if (hdr[0] != F15_RING_MAGIC) {
++		hdr[1] = 0;
++		hdr[0] = F15_RING_MAGIC;
++	}
++	uint32_t n = hdr[1];
++	r[16 + (n % F15_RING_DATA)] = (uint8_t)c;
++	hdr[1] = n + 1;
++}
++
++void
+ sweet_early_putc(char c)
+ {
++	f15_ring_putc(c);
+ 	if (early_disabled) {
+ 		return;
+ 	}
+diff --git a/osfmk/arm64/sweet_early.h b/osfmk/arm64/sweet_early.h
+--- a/osfmk/arm64/sweet_early.h	2026-12-18 15:59:40
++++ b/osfmk/arm64/sweet_early.h	2026-12-18 15:59:34
+@@ -9,6 +9,7 @@
+ #if defined(SWEET)
+ void sweet_early_mark(unsigned int stage, const char *label);
+ void sweet_early_putc(char c);
++void f15_ring_putc(char c);
+ void sweet_early_panic(const char *fmt, va_list *args);
+ void sweet_early_relocate(uint64_t base);
+ void sweet_early_disable(void);

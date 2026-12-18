@@ -2,7 +2,7 @@ diff --git a/pexpert/arm/pe_serial.c b/pexpert/arm/pe_serial.c
 index 997a4ab..db26bbe 100644
 --- a/pexpert/arm/pe_serial.c
 +++ b/pexpert/arm/pe_serial.c
-@@ -697,6 +697,148 @@ register_serial_functions(struct pe_serial_functions *fns)
+@@ -697,6 +697,149 @@ register_serial_functions(struct pe_serial_functions *fns)
  	gPESF = fns;
  }
  
@@ -69,6 +69,7 @@ index 997a4ab..db26bbe 100644
 +static void
 +fbcon_transmit_data(uint8_t c)
 +{
++	f15_ring_putc((char)c);	/* F15: text copy for pstore (0082) */
 +	if (c == '\r') {
 +		fbcon_col = 0;
 +		return;

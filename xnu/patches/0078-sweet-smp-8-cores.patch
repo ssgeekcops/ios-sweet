@@ -12,7 +12,7 @@
 + * CPU_ON; the scheduler does not know the A76s are faster (no AMP/P-E
 + * clusters yet).
 + */
-+#define SWEET_SMP_MAX_CPUS         8
++#define SWEET_SMP_MAX_CPUS         4	/* F15: 4x A73 (MPIDR 0x100-0x103) */
  
  #define ARM_ARCH_TIMER
  #define __ARM_ARCH__              8
@@ -23,8 +23,8 @@
  		return false;
  	}
 -	if (cpu->phys_id > 0x500 || (cpu->phys_id & 0xff) != 0 ||
-+	/* MPIDR Aff1 = core: 0x000-0x500 A55, 0x600/0x700 A76 */
-+	if (cpu->phys_id > 0x700 || (cpu->phys_id & 0xff) != 0 ||
++	/* F15 (MT6771): only the A73 cluster, MPIDR 0x100-0x103 */
++	if ((cpu->phys_id & ~0x3U) != 0x100 ||
  	    topology->num_cpus > SWEET_SMP_MAX_CPUS) {
 -		panic("SWEET CPU: invalid A55 topology cpu=%u mpidr=0x%x count=%u",
 +		panic("SWEET CPU: invalid topology cpu=%u mpidr=0x%x count=%u",
